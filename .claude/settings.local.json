@@ -1,0 +1,15 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(docker --version)",
+      "Bash(docker compose *)",
+      "Bash(docker-compose --version)",
+      "Bash(pip --version)",
+      "PowerShell(pip *)",
+      "PowerShell(docker compose version *)",
+      "PowerShell($py = \"C:\\\\Users\\\\SREYA DATTA GUPTA\\\\AppData\\\\Local\\\\Programs\\\\Python\\\\Python311\\\\python.exe\"; & $py --version)",
+      "PowerShell(netstat *)",
+      "PowerShell(npm *)"
+    ]
+  }
+}

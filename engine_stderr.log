@@ -1,0 +1,9 @@
+2026-04-24 15:48:15,672 INFO     src.metrics.prometheus_metrics: Prometheus metrics server started on port 8000
+2026-04-24 15:48:15,672 INFO     __main__: Metrics available at http://localhost:8000/metrics
+2026-04-24 15:48:16,675 INFO     __main__: Webhook API available at http://localhost:8080
+2026-04-24 15:48:16,675 INFO     __main__: Engine started — poll_interval=60s dedup_window=3600s
+2026-04-24 15:48:16,675 INFO     __main__: Starting poll cycle
+2026-04-24 15:48:16,675 INFO     __main__: AWSCollector: collected 3 alerts
+2026-04-24 15:48:16,675 INFO     __main__: AzureCollector: collected 0 alerts
+2026-04-24 15:48:16,675 INFO     __main__: GCPCollector: collected 3 alerts
+2026-04-24 15:48:16,675 INFO     __main__: Poll complete: 6 raw, 6 unique, dedup_rate=0.00%

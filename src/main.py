@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import signal
 import sys
@@ -112,12 +113,26 @@ def main():
 
     register_callback(webhook_alert_handler)
 
-    api_thread = threading.Thread(
-        target=uvicorn.run,
-        kwargs={"app": fastapi_app, "host": "0.0.0.0", "port": config.api_port, "log_level": "warning"},
-        daemon=True,
-    )
+    def _run_uvicorn():
+        # Windows requires a SelectorEventLoop in non-main threads
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        try:
+            uvicorn.run(
+                fastapi_app,
+                host="0.0.0.0",
+                port=config.api_port,
+                log_level="warning",
+                loop="none",
+            )
+        except Exception as e:
+            logger.error("Uvicorn error: %s", e)
+        finally:
+            loop.close()
+
+    api_thread = threading.Thread(target=_run_uvicorn, daemon=True)
     api_thread.start()
+    time.sleep(1)  # give uvicorn time to bind before first poll
     logger.info("Webhook API available at http://localhost:%d", config.api_port)
 
     logger.info(
