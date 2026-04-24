@@ -9,7 +9,12 @@
       "PowerShell(docker compose version *)",
       "PowerShell($py = \"C:\\\\Users\\\\SREYA DATTA GUPTA\\\\AppData\\\\Local\\\\Programs\\\\Python\\\\Python311\\\\python.exe\"; & $py --version)",
       "PowerShell(netstat *)",
-      "PowerShell(npm *)"
+      "PowerShell(npm *)",
+      "Bash(npm install *)",
+      "Bash(npm run *)",
+      "Bash(python -c \"from src.api.webhook import app; print\\('OK'\\)\")",
+      "Bash(python3 -c \"from src.api.webhook import app; print\\('OK'\\)\")",
+      "Bash(py -c \"from src.api.webhook import app; print\\('OK'\\)\")"
     ]
   }
 }

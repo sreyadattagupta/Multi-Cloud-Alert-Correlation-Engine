@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from typing import Callable, List, Optional
 
 from fastapi import FastAPI, HTTPException, status
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from src.models.alert import CloudProvider, NormalizedAlert, Severity
@@ -15,6 +16,13 @@ app = FastAPI(
     title="Multi-Cloud Alert Correlation Engine",
     description="Webhook endpoint for pushing external alerts into the correlation pipeline",
     version="1.0.0",
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:3000"],
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
 _alert_callback: Optional[Callable[[List[NormalizedAlert]], None]] = None

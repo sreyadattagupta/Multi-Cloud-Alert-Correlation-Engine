@@ -1,0 +1,496 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Multi-Cloud Alert Correlation Engine</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+  <style>
+    :root {
+      --green: #00ff9d;
+      --red: #ff4d6d;
+      --orange: #ff9f1c;
+      --yellow: #f8e45c;
+      --blue: #5bc0eb;
+      --purple: #c77dff;
+      --bg: #0a0e1a;
+      --surface: #111827;
+      --surface2: #1a2236;
+      --border: #1e2d45;
+    }
+    * { box-sizing: border-box; }
+    body { background: var(--bg); color: #e2e8f0; font-family: 'JetBrains Mono', 'Fira Code', monospace; margin: 0; }
+    .glow-green { text-shadow: 0 0 10px var(--green); color: var(--green); }
+    .glow-red { text-shadow: 0 0 10px var(--red); color: var(--red); }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; }
+    .card-inner { background: var(--surface2); border: 1px solid var(--border); border-radius: 8px; }
+    .badge { display: inline-flex; align-items: center; padding: 2px 10px; border-radius: 999px; font-size: 11px; font-weight: 700; letter-spacing: 0.05em; }
+    .badge-critical { background: rgba(255,77,109,0.15); color: var(--red); border: 1px solid rgba(255,77,109,0.4); }
+    .badge-high     { background: rgba(255,159,28,0.15); color: var(--orange); border: 1px solid rgba(255,159,28,0.4); }
+    .badge-medium   { background: rgba(248,228,92,0.15); color: var(--yellow); border: 1px solid rgba(248,228,92,0.4); }
+    .badge-low      { background: rgba(91,192,235,0.15); color: var(--blue); border: 1px solid rgba(91,192,235,0.4); }
+    .badge-informational { background: rgba(199,125,255,0.15); color: var(--purple); border: 1px solid rgba(199,125,255,0.4); }
+    .badge-aws     { background: rgba(255,159,28,0.12); color: #ff9f1c; border: 1px solid rgba(255,159,28,0.3); }
+    .badge-azure   { background: rgba(0,120,212,0.15); color: #5bc0eb; border: 1px solid rgba(91,192,235,0.3); }
+    .badge-gcp     { background: rgba(52,211,153,0.12); color: #34d399; border: 1px solid rgba(52,211,153,0.3); }
+    .badge-webhook { background: rgba(199,125,255,0.12); color: var(--purple); border: 1px solid rgba(199,125,255,0.3); }
+    .pulse { animation: pulse 2s infinite; }
+    @keyframes pulse { 0%,100% { opacity:1; } 50% { opacity:.4; } }
+    .slide-in { animation: slideIn 0.3s ease-out; }
+    @keyframes slideIn { from { opacity:0; transform:translateY(-8px); } to { opacity:1; transform:translateY(0); } }
+    .stat-card { transition: border-color 0.3s, box-shadow 0.3s; }
+    .stat-card:hover { border-color: var(--green); box-shadow: 0 0 20px rgba(0,255,157,0.08); }
+    .alert-row { transition: background 0.2s; }
+    .alert-row:hover { background: var(--surface2) !important; }
+    input, select, textarea { background: var(--surface2); border: 1px solid var(--border); color: #e2e8f0; border-radius: 6px; padding: 8px 12px; width: 100%; outline: none; font-family: inherit; font-size: 13px; }
+    input:focus, select:focus, textarea:focus { border-color: var(--green); box-shadow: 0 0 0 2px rgba(0,255,157,0.1); }
+    .btn-primary { background: linear-gradient(135deg, #00cc7d, #00ff9d); color: #0a0e1a; font-weight: 700; border: none; border-radius: 8px; padding: 10px 20px; cursor: pointer; font-family: inherit; font-size: 13px; letter-spacing: 0.03em; transition: opacity 0.2s, transform 0.1s; }
+    .btn-primary:hover { opacity: 0.9; transform: translateY(-1px); }
+    .btn-primary:active { transform: translateY(0); }
+    .btn-secondary { background: transparent; color: #94a3b8; border: 1px solid var(--border); border-radius: 8px; padding: 8px 16px; cursor: pointer; font-family: inherit; font-size: 12px; transition: border-color 0.2s, color 0.2s; }
+    .btn-secondary:hover { border-color: #4a5568; color: #e2e8f0; }
+    .toast { position: fixed; bottom: 24px; right: 24px; padding: 12px 20px; border-radius: 8px; font-size: 13px; font-weight: 600; z-index: 100; animation: toastIn 0.3s ease-out; }
+    .toast-success { background: rgba(0,255,157,0.15); border: 1px solid rgba(0,255,157,0.4); color: var(--green); }
+    .toast-error { background: rgba(255,77,109,0.15); border: 1px solid rgba(255,77,109,0.4); color: var(--red); }
+    @keyframes toastIn { from { opacity:0; transform:translateY(10px); } to { opacity:1; transform:translateY(0); } }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: var(--surface); }
+    ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: #2d3f5a; }
+  </style>
+</head>
+<body>
+
+<!-- HEADER -->
+<header style="background:var(--surface);border-bottom:1px solid var(--border);padding:0 24px;height:60px;display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;z-index:50;">
+  <div style="display:flex;align-items:center;gap:16px;">
+    <div style="display:flex;align-items:center;gap:10px;">
+      <svg width="28" height="28" viewBox="0 0 28 28" fill="none">
+        <polygon points="14,2 26,8 26,20 14,26 2,20 2,8" fill="rgba(0,255,157,0.1)" stroke="#00ff9d" stroke-width="1.5"/>
+        <circle cx="14" cy="14" r="4" fill="#00ff9d"/>
+        <line x1="14" y1="6" x2="14" y2="10" stroke="#00ff9d" stroke-width="1.5"/>
+        <line x1="14" y1="18" x2="14" y2="22" stroke="#00ff9d" stroke-width="1.5"/>
+        <line x1="6" y1="10" x2="10" y2="12" stroke="#00ff9d" stroke-width="1.5"/>
+        <line x1="18" y1="16" x2="22" y2="18" stroke="#00ff9d" stroke-width="1.5"/>
+        <line x1="6" y1="18" x2="10" y2="16" stroke="#00ff9d" stroke-width="1.5"/>
+        <line x1="18" y1="12" x2="22" y2="10" stroke="#00ff9d" stroke-width="1.5"/>
+      </svg>
+      <div>
+        <div style="font-size:15px;font-weight:700;color:#f1f5f9;letter-spacing:0.02em;">Multi-Cloud Alert Correlation Engine</div>
+        <div style="font-size:10px;color:#64748b;letter-spacing:0.08em;">AWS · AZURE · GCP · UNIFIED PIPELINE</div>
+      </div>
+    </div>
+  </div>
+  <div style="display:flex;align-items:center;gap:20px;">
+    <div style="display:flex;align-items:center;gap:8px;font-size:12px;color:#64748b;">
+      <span>Last poll:</span>
+      <span id="last-poll" style="color:#94a3b8;">—</span>
+    </div>
+    <div style="display:flex;align-items:center;gap:6px;font-size:12px;">
+      <div id="status-dot" class="pulse" style="width:8px;height:8px;border-radius:50%;background:var(--green);"></div>
+      <span id="status-text" style="color:var(--green);">LIVE</span>
+    </div>
+    <div style="font-size:11px;color:#475569;">
+      Auto-refresh <span style="color:var(--green);">3s</span>
+    </div>
+  </div>
+</header>
+
+<!-- MAIN -->
+<main style="padding:24px;max-width:1600px;margin:0 auto;">
+
+  <!-- STAT CARDS -->
+  <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-bottom:24px;">
+    <div class="card stat-card" style="padding:20px;">
+      <div style="font-size:11px;color:#64748b;letter-spacing:0.1em;margin-bottom:8px;">TOTAL INGESTED</div>
+      <div id="stat-ingested" style="font-size:36px;font-weight:700;color:var(--green);line-height:1;">—</div>
+      <div style="font-size:11px;color:#475569;margin-top:6px;">all-time alerts received</div>
+    </div>
+    <div class="card stat-card" style="padding:20px;">
+      <div style="font-size:11px;color:#64748b;letter-spacing:0.1em;margin-bottom:8px;">ACTIVE UNIQUE</div>
+      <div id="stat-active" style="font-size:36px;font-weight:700;color:#f1f5f9;line-height:1;">—</div>
+      <div style="font-size:11px;color:#475569;margin-top:6px;">in dedup window</div>
+    </div>
+    <div class="card stat-card" style="padding:20px;">
+      <div style="font-size:11px;color:#64748b;letter-spacing:0.1em;margin-bottom:8px;">DEDUP RATE</div>
+      <div id="stat-dedup" style="font-size:36px;font-weight:700;line-height:1;color:#f8e45c;">—</div>
+      <div style="font-size:11px;color:#475569;margin-top:6px;">duplicates suppressed</div>
+    </div>
+    <div class="card stat-card" style="padding:20px;">
+      <div style="font-size:11px;color:#64748b;letter-spacing:0.1em;margin-bottom:8px;">PIPELINE ERRORS</div>
+      <div id="stat-errors" style="font-size:36px;font-weight:700;line-height:1;color:var(--green);">—</div>
+      <div style="font-size:11px;color:#475569;margin-top:6px;">collection failures</div>
+    </div>
+  </div>
+
+  <!-- CHARTS ROW -->
+  <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:16px;margin-bottom:24px;">
+    <div class="card" style="padding:20px;">
+      <div style="font-size:12px;font-weight:700;color:#94a3b8;letter-spacing:0.08em;margin-bottom:16px;">ALERTS BY PROVIDER</div>
+      <div style="position:relative;height:200px;">
+        <canvas id="chart-provider"></canvas>
+      </div>
+    </div>
+    <div class="card" style="padding:20px;">
+      <div style="font-size:12px;font-weight:700;color:#94a3b8;letter-spacing:0.08em;margin-bottom:16px;">ALERTS BY SEVERITY</div>
+      <div style="position:relative;height:200px;">
+        <canvas id="chart-severity"></canvas>
+      </div>
+    </div>
+    <div class="card" style="padding:20px;">
+      <div style="font-size:12px;font-weight:700;color:#94a3b8;letter-spacing:0.08em;margin-bottom:16px;">SEND TEST ALERT</div>
+      <form id="webhook-form" style="display:flex;flex-direction:column;gap:10px;">
+        <input id="wh-title" type="text" placeholder="Alert title *" required />
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+          <select id="wh-severity">
+            <option value="critical">Critical</option>
+            <option value="high" selected>High</option>
+            <option value="medium">Medium</option>
+            <option value="low">Low</option>
+          </select>
+          <select id="wh-provider">
+            <option value="webhook">Webhook</option>
+            <option value="aws">AWS</option>
+            <option value="azure">Azure</option>
+            <option value="gcp">GCP</option>
+          </select>
+        </div>
+        <input id="wh-resource" type="text" placeholder="Resource ID (optional)" />
+        <input id="wh-region" type="text" placeholder="Region (optional)" />
+        <button type="submit" class="btn-primary">SEND ALERT →</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- ALERT TABLE -->
+  <div class="card" style="overflow:hidden;">
+    <div style="padding:16px 20px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+      <div style="font-size:12px;font-weight:700;color:#94a3b8;letter-spacing:0.08em;">ALERT FEED</div>
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+        <input id="filter-search" type="text" placeholder="Search title / resource..." style="width:220px;" />
+        <select id="filter-provider" style="width:130px;">
+          <option value="">All providers</option>
+          <option value="aws">AWS</option>
+          <option value="azure">Azure</option>
+          <option value="gcp">GCP</option>
+          <option value="webhook">Webhook</option>
+        </select>
+        <select id="filter-severity" style="width:130px;">
+          <option value="">All severities</option>
+          <option value="critical">Critical</option>
+          <option value="high">High</option>
+          <option value="medium">Medium</option>
+          <option value="low">Low</option>
+          <option value="informational">Informational</option>
+        </select>
+        <button class="btn-secondary" onclick="clearFilters()">Clear</button>
+        <span id="alert-count" style="font-size:12px;color:#475569;white-space:nowrap;">0 alerts</span>
+      </div>
+    </div>
+    <div style="overflow-x:auto;">
+      <table style="width:100%;border-collapse:collapse;font-size:12px;">
+        <thead>
+          <tr style="background:var(--surface2);border-bottom:1px solid var(--border);">
+            <th style="padding:10px 16px;text-align:left;color:#64748b;font-weight:600;letter-spacing:0.06em;white-space:nowrap;">SEVERITY</th>
+            <th style="padding:10px 16px;text-align:left;color:#64748b;font-weight:600;letter-spacing:0.06em;white-space:nowrap;">PROVIDER</th>
+            <th style="padding:10px 16px;text-align:left;color:#64748b;font-weight:600;letter-spacing:0.06em;">TITLE</th>
+            <th style="padding:10px 16px;text-align:left;color:#64748b;font-weight:600;letter-spacing:0.06em;">RESOURCE</th>
+            <th style="padding:10px 16px;text-align:left;color:#64748b;font-weight:600;letter-spacing:0.06em;">REGION</th>
+            <th style="padding:10px 16px;text-align:left;color:#64748b;font-weight:600;letter-spacing:0.06em;white-space:nowrap;">FINGERPRINT</th>
+            <th style="padding:10px 16px;text-align:left;color:#64748b;font-weight:600;letter-spacing:0.06em;white-space:nowrap;">TIME</th>
+          </tr>
+        </thead>
+        <tbody id="alert-tbody"></tbody>
+      </table>
+      <div id="empty-state" style="display:none;padding:48px;text-align:center;color:#475569;">
+        <div style="font-size:32px;margin-bottom:12px;">◈</div>
+        <div style="font-size:14px;">No alerts match your filters</div>
+      </div>
+    </div>
+  </div>
+
+</main>
+
+<script>
+const API = '';  // same origin
+
+// ── Charts ────────────────────────────────────────────────
+const PROVIDER_COLORS = {
+  aws:     '#ff9f1c',
+  azure:   '#5bc0eb',
+  gcp:     '#34d399',
+  webhook: '#c77dff',
+};
+const SEVERITY_COLORS = {
+  critical:      '#ff4d6d',
+  high:          '#ff9f1c',
+  medium:        '#f8e45c',
+  low:           '#5bc0eb',
+  informational: '#c77dff',
+};
+
+Chart.defaults.color = '#64748b';
+Chart.defaults.font.family = "'JetBrains Mono', 'Fira Code', monospace";
+Chart.defaults.font.size = 11;
+
+const chartDefaults = {
+  plugins: {
+    legend: {
+      position: 'right',
+      labels: { boxWidth: 12, padding: 12, color: '#94a3b8' }
+    },
+    tooltip: {
+      backgroundColor: '#1a2236',
+      borderColor: '#1e2d45',
+      borderWidth: 1,
+      titleColor: '#f1f5f9',
+      bodyColor: '#94a3b8',
+    }
+  }
+};
+
+const providerChart = new Chart(document.getElementById('chart-provider').getContext('2d'), {
+  type: 'doughnut',
+  data: { labels: [], datasets: [{ data: [], backgroundColor: [], borderWidth: 0, hoverOffset: 6 }] },
+  options: {
+    ...chartDefaults,
+    cutout: '65%',
+    maintainAspectRatio: false,
+    plugins: { ...chartDefaults.plugins },
+  }
+});
+
+const severityChart = new Chart(document.getElementById('chart-severity').getContext('2d'), {
+  type: 'bar',
+  data: {
+    labels: [],
+    datasets: [{
+      data: [],
+      backgroundColor: [],
+      borderRadius: 4,
+      borderSkipped: false,
+    }]
+  },
+  options: {
+    ...chartDefaults,
+    maintainAspectRatio: false,
+    indexAxis: 'y',
+    plugins: { legend: { display: false }, tooltip: chartDefaults.plugins.tooltip },
+    scales: {
+      x: { grid: { color: '#1e2d45' }, ticks: { color: '#64748b' } },
+      y: { grid: { display: false }, ticks: { color: '#94a3b8' } }
+    }
+  }
+});
+
+function updateCharts(stats) {
+  // Provider chart
+  const providers = Object.keys(stats.by_provider || {});
+  providerChart.data.labels = providers.map(p => p.toUpperCase());
+  providerChart.data.datasets[0].data = providers.map(p => stats.by_provider[p]);
+  providerChart.data.datasets[0].backgroundColor = providers.map(p => PROVIDER_COLORS[p] || '#64748b');
+  providerChart.update('none');
+
+  // Severity chart
+  const sevOrder = ['critical', 'high', 'medium', 'low', 'informational'];
+  const sevData = sevOrder.filter(s => (stats.by_severity || {})[s]);
+  severityChart.data.labels = sevData.map(s => s.toUpperCase());
+  severityChart.data.datasets[0].data = sevData.map(s => stats.by_severity[s]);
+  severityChart.data.datasets[0].backgroundColor = sevData.map(s => SEVERITY_COLORS[s]);
+  severityChart.update('none');
+}
+
+// ── State ─────────────────────────────────────────────────
+let allAlerts = [];
+let isConnected = false;
+
+function setStatus(ok) {
+  isConnected = ok;
+  const dot = document.getElementById('status-dot');
+  const txt = document.getElementById('status-text');
+  if (ok) {
+    dot.style.background = 'var(--green)';
+    dot.classList.add('pulse');
+    txt.style.color = 'var(--green)';
+    txt.textContent = 'LIVE';
+  } else {
+    dot.style.background = 'var(--red)';
+    dot.classList.remove('pulse');
+    txt.style.color = 'var(--red)';
+    txt.textContent = 'OFFLINE';
+  }
+}
+
+// ── Fetch & render ────────────────────────────────────────
+async function fetchStats() {
+  const r = await fetch(`${API}/api/stats`);
+  if (!r.ok) throw new Error('stats fetch failed');
+  return r.json();
+}
+
+async function fetchAlerts(provider, severity) {
+  let url = `${API}/api/alerts?limit=200`;
+  if (provider) url += `&provider=${provider}`;
+  if (severity) url += `&severity=${severity}`;
+  const r = await fetch(url);
+  if (!r.ok) throw new Error('alerts fetch failed');
+  return r.json();
+}
+
+function formatTime(iso) {
+  const d = new Date(iso);
+  const now = new Date();
+  const diff = Math.floor((now - d) / 1000);
+  if (diff < 5) return 'just now';
+  if (diff < 60) return `${diff}s ago`;
+  if (diff < 3600) return `${Math.floor(diff/60)}m ago`;
+  return d.toLocaleTimeString();
+}
+
+function renderAlerts(alerts) {
+  const search = document.getElementById('filter-search').value.toLowerCase();
+  const provFilter = document.getElementById('filter-provider').value;
+  const sevFilter = document.getElementById('filter-severity').value;
+
+  let filtered = alerts;
+  if (search) filtered = filtered.filter(a =>
+    a.title.toLowerCase().includes(search) ||
+    (a.resource_id||'').toLowerCase().includes(search) ||
+    (a.description||'').toLowerCase().includes(search)
+  );
+  if (provFilter) filtered = filtered.filter(a => a.provider === provFilter);
+  if (sevFilter) filtered = filtered.filter(a => a.severity === sevFilter);
+
+  document.getElementById('alert-count').textContent = `${filtered.length} alert${filtered.length !== 1 ? 's' : ''}`;
+  const tbody = document.getElementById('alert-tbody');
+  const empty = document.getElementById('empty-state');
+
+  if (filtered.length === 0) {
+    tbody.innerHTML = '';
+    empty.style.display = 'block';
+    return;
+  }
+  empty.style.display = 'none';
+
+  tbody.innerHTML = filtered.map((a, i) => `
+    <tr class="alert-row" style="border-bottom:1px solid var(--border);background:${i % 2 === 0 ? 'transparent' : 'rgba(26,34,54,0.4)'}">
+      <td style="padding:10px 16px;white-space:nowrap;">
+        <span class="badge badge-${a.severity}">${a.severity.toUpperCase()}</span>
+      </td>
+      <td style="padding:10px 16px;white-space:nowrap;">
+        <span class="badge badge-${a.provider}">${a.provider.toUpperCase()}</span>
+      </td>
+      <td style="padding:10px 16px;max-width:280px;">
+        <div style="color:#f1f5f9;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(a.title)}">${esc(a.title)}</div>
+        ${a.description ? `<div style="color:#475569;font-size:11px;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(a.description)}">${esc(a.description)}</div>` : ''}
+      </td>
+      <td style="padding:10px 16px;color:#94a3b8;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(a.resource_id||'')}">${esc(a.resource_id||'—')}</td>
+      <td style="padding:10px 16px;color:#64748b;white-space:nowrap;">${esc(a.region||'—')}</td>
+      <td style="padding:10px 16px;white-space:nowrap;">
+        <code style="font-size:11px;color:#475569;background:var(--surface2);padding:2px 6px;border-radius:4px;">${esc(a.fingerprint||'')}</code>
+      </td>
+      <td style="padding:10px 16px;color:#475569;white-space:nowrap;font-size:11px;">${formatTime(a.timestamp)}</td>
+    </tr>
+  `).join('');
+}
+
+function esc(str) {
+  return String(str)
+    .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+    .replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
+
+function updateStats(stats) {
+  document.getElementById('stat-ingested').textContent = stats.total_ingested.toLocaleString();
+  document.getElementById('stat-active').textContent = stats.active_unique.toLocaleString();
+
+  const dedupEl = document.getElementById('stat-dedup');
+  dedupEl.textContent = `${stats.dedup_rate_pct}%`;
+  dedupEl.style.color = stats.dedup_rate_pct > 50 ? 'var(--orange)' : stats.dedup_rate_pct > 20 ? '#f8e45c' : 'var(--green)';
+
+  const errEl = document.getElementById('stat-errors');
+  errEl.textContent = stats.errors.toLocaleString();
+  errEl.style.color = stats.errors > 0 ? 'var(--red)' : 'var(--green)';
+
+  if (stats.last_poll) {
+    const d = new Date(stats.last_poll);
+    document.getElementById('last-poll').textContent = d.toLocaleTimeString();
+  }
+  document.title = `[${stats.active_unique}] Alert Engine`;
+}
+
+async function refresh() {
+  try {
+    const [stats, alerts] = await Promise.all([fetchStats(), fetchAlerts()]);
+    setStatus(true);
+    updateStats(stats);
+    updateCharts(stats);
+    allAlerts = alerts;
+    renderAlerts(allAlerts);
+  } catch (e) {
+    setStatus(false);
+    console.error('refresh error:', e);
+  }
+}
+
+// ── Filters ───────────────────────────────────────────────
+document.getElementById('filter-search').addEventListener('input', () => renderAlerts(allAlerts));
+document.getElementById('filter-provider').addEventListener('change', () => renderAlerts(allAlerts));
+document.getElementById('filter-severity').addEventListener('change', () => renderAlerts(allAlerts));
+
+function clearFilters() {
+  document.getElementById('filter-search').value = '';
+  document.getElementById('filter-provider').value = '';
+  document.getElementById('filter-severity').value = '';
+  renderAlerts(allAlerts);
+}
+
+// ── Webhook form ──────────────────────────────────────────
+document.getElementById('webhook-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const btn = e.target.querySelector('button[type=submit]');
+  btn.textContent = 'SENDING…';
+  btn.disabled = true;
+
+  const payload = {
+    title: document.getElementById('wh-title').value,
+    severity: document.getElementById('wh-severity').value,
+    provider: document.getElementById('wh-provider').value,
+    resource_id: document.getElementById('wh-resource').value || 'ui-test',
+    region: document.getElementById('wh-region').value || 'unknown',
+  };
+
+  try {
+    const r = await fetch('/webhook/alert', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await r.json();
+    showToast(`Alert accepted — ID: ${data.alert_ids[0].slice(0,8)}…`, 'success');
+    document.getElementById('wh-title').value = '';
+    await refresh();
+  } catch (err) {
+    showToast('Failed to send alert', 'error');
+  } finally {
+    btn.textContent = 'SEND ALERT →';
+    btn.disabled = false;
+  }
+});
+
+// ── Toast ─────────────────────────────────────────────────
+function showToast(msg, type = 'success') {
+  const t = document.createElement('div');
+  t.className = `toast toast-${type}`;
+  t.textContent = msg;
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), 3500);
+}
+
+// ── Boot ─────────────────────────────────────────────────
+refresh();
+setInterval(refresh, 3000);
+</script>
+</body>
+</html>

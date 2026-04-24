@@ -7,6 +7,8 @@ import time
 
 import uvicorn
 
+import src.api.routes  # registers /api/* and / routes on the app
+from src.api.routes import register_store
 from src.api.webhook import app as fastapi_app, register_callback
 from src.collectors.aws_collector import AWSCollector
 from src.collectors.azure_collector import AzureCollector
@@ -23,6 +25,7 @@ from src.metrics.prometheus_metrics import (
     update_active_gauges,
     update_dedup_rate,
 )
+from src.store.alert_store import AlertStore
 
 logging.basicConfig(
     level=logging.INFO,
@@ -31,6 +34,8 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 _shutdown = threading.Event()
+_global_deduplicator: Deduplicator = None
+_global_store: AlertStore = None
 
 
 def _handle_signal(signum, frame):
@@ -38,7 +43,7 @@ def _handle_signal(signum, frame):
     _shutdown.set()
 
 
-def run_pipeline(config, deduplicator: Deduplicator):
+def run_pipeline(config, deduplicator: Deduplicator, store: AlertStore):
     collectors = [
         AWSCollector(config.aws),
         AzureCollector(config.azure),
@@ -46,6 +51,7 @@ def run_pipeline(config, deduplicator: Deduplicator):
     ]
 
     logger.info("Starting poll cycle")
+    t0 = time.monotonic()
     with alert_processing_seconds.time():
         all_alerts = []
         for collector in collectors:
@@ -53,57 +59,66 @@ def run_pipeline(config, deduplicator: Deduplicator):
                 raw = collector.collect()
                 normalized = normalize_batch(raw)
                 all_alerts.extend(normalized)
-                logger.info(
-                    "%s: collected %d alerts",
-                    collector.__class__.__name__,
-                    len(normalized),
-                )
+                logger.info("%s: collected %d alerts", collector.__class__.__name__, len(normalized))
             except Exception as e:
                 component = collector.__class__.__name__
                 logger.error("%s collection error: %s", component, e)
                 pipeline_errors_total.labels(component=component).inc()
+                store.record_error()
 
         if all_alerts:
             record_ingested(all_alerts)
+            store.record_ingested(len(all_alerts))
 
         unique = deduplicator.process(all_alerts)
+        dedup_count = len(all_alerts) - len(unique)
+
         record_deduplicated(all_alerts)
         update_active_gauges(unique)
 
-        stats = deduplicator.stats()
-        update_dedup_rate(stats["dedup_rate"])
+        store.add_unique(unique)
+        store.record_deduplicated(dedup_count)
+
+        dedup_stats = deduplicator.stats()
+        update_dedup_rate(dedup_stats["dedup_rate"])
+
+        elapsed_ms = (time.monotonic() - t0) * 1000
+        store.record_poll(elapsed_ms)
 
         logger.info(
             "Poll complete: %d raw, %d unique, dedup_rate=%.2f%%",
             len(all_alerts),
             len(unique),
-            stats["dedup_rate"] * 100,
+            dedup_stats["dedup_rate"] * 100,
         )
 
 
 def webhook_alert_handler(alerts):
-    """Called by the FastAPI webhook when external alerts arrive."""
-    config = load_config()
-    deduplicator = _global_deduplicator
     normalized = normalize_batch(alerts)
     record_ingested(normalized)
-    unique = deduplicator.process(normalized)
+    _global_store.record_ingested(len(normalized))
+
+    unique = _global_deduplicator.process(normalized)
+    dedup_count = len(normalized) - len(unique)
+
     record_deduplicated(normalized)
     update_active_gauges(unique)
-    stats = deduplicator.stats()
-    update_dedup_rate(stats["dedup_rate"])
 
+    _global_store.add_unique(unique)
+    _global_store.record_deduplicated(dedup_count)
 
-_global_deduplicator: Deduplicator = None
+    dedup_stats = _global_deduplicator.stats()
+    update_dedup_rate(dedup_stats["dedup_rate"])
 
 
 def main():
-    global _global_deduplicator
+    global _global_deduplicator, _global_store
 
     config = load_config()
     logging.getLogger().setLevel(config.log_level)
 
     _global_deduplicator = Deduplicator(window_seconds=config.dedup_window_seconds)
+    _global_store = AlertStore(maxlen=500)
 
     signal.signal(signal.SIGINT, _handle_signal)
     signal.signal(signal.SIGTERM, _handle_signal)
@@ -112,28 +127,30 @@ def main():
     logger.info("Metrics available at http://localhost:%d/metrics", config.metrics_port)
 
     register_callback(webhook_alert_handler)
+    register_store(_global_store)
 
     def _run_uvicorn():
-        # Windows requires a SelectorEventLoop in non-main threads
-        loop = asyncio.new_event_loop()
+        # SelectorEventLoop required for uvicorn in non-main thread on Windows
+        loop = asyncio.SelectorEventLoop()
         asyncio.set_event_loop(loop)
         try:
-            uvicorn.run(
+            cfg = uvicorn.Config(
                 fastapi_app,
                 host="0.0.0.0",
                 port=config.api_port,
                 log_level="warning",
-                loop="none",
             )
+            server = uvicorn.Server(cfg)
+            loop.run_until_complete(server.serve())
         except Exception as e:
-            logger.error("Uvicorn error: %s", e)
+            logger.error("Uvicorn crashed: %s", e, exc_info=True)
         finally:
             loop.close()
 
     api_thread = threading.Thread(target=_run_uvicorn, daemon=True)
     api_thread.start()
-    time.sleep(1)  # give uvicorn time to bind before first poll
-    logger.info("Webhook API available at http://localhost:%d", config.api_port)
+    time.sleep(1)
+    logger.info("Dashboard + API available at http://localhost:%d", config.api_port)
 
     logger.info(
         "Engine started — poll_interval=%ds dedup_window=%ds",
@@ -143,7 +160,7 @@ def main():
 
     while not _shutdown.is_set():
         try:
-            run_pipeline(config, _global_deduplicator)
+            run_pipeline(config, _global_deduplicator, _global_store)
         except Exception as e:
             logger.error("Pipeline cycle error: %s", e)
             pipeline_errors_total.labels(component="pipeline").inc()
